@@ -1,0 +1,33 @@
+name: hfpin
+description: Fail when Hugging Face models or datasets in your code are not pinned to an exact commit
+author: Dip Pansuriya
+branding:
+  icon: lock
+  color: yellow
+inputs:
+  paths:
+    description: Files or directories to check, separated by spaces
+    default: "."
+  args:
+    description: Extra arguments for `hfpin check`, for example `--online --deny-license "cc-by-nc*"`
+    default: ""
+  hf-token:
+    description: Hugging Face token, needed with --online for private or gated repos
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Check Hugging Face pins
+      shell: bash
+      env:
+        HFPIN_PATHS: ${{ inputs.paths }}
+        HFPIN_ARGS: ${{ inputs.args }}
+        HF_TOKEN: ${{ inputs.hf-token }}
+        PYTHONPATH: ${{ github.action_path }}/src
+      run: |
+        python3 - <<'PY'
+        import os, shlex, sys
+        from hfpin.cli import main
+        args = shlex.split(os.environ["HFPIN_ARGS"]) + shlex.split(os.environ["HFPIN_PATHS"])
+        sys.exit(main(["check", "--format", "github", *args]))
+        PY
