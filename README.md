@@ -26,7 +26,7 @@ Pinning a commit sha (`revision="<sha>"`) fixes all three. It is the same idea a
 pip install hfpin
 ```
 
-Requires Python 3.9+. No dependencies.
+Requires Python 3.10+. No dependencies.
 
 ## Usage
 
