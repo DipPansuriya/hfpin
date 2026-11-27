@@ -55,6 +55,22 @@ def _label(f: Finding) -> str:
     return f"{f.repo_type} '{f.repo_id}' ({f.call})"
 
 
+def is_renamed(f: Finding, info: RepoInfo) -> bool:
+    return info.repo_id.lower() != f.repo_id.lower()
+
+
+def rename_problem(f: Finding, info: RepoInfo) -> Problem:
+    if "/" not in f.repo_id:
+        return Problem(
+            f,
+            "error",
+            "renamed",
+            f"'{f.repo_id}' is a legacy id for '{info.repo_id}': "
+            "huggingface_hub 2.x rejects ids without a namespace",
+        )
+    return Problem(f, "warning", "renamed", f"'{f.repo_id}' was renamed to '{info.repo_id}'")
+
+
 def evaluate(findings: List[Finding], args: argparse.Namespace, hub: Optional[Hub]) -> List[Problem]:
     problems: List[Problem] = []
     for f in findings:
@@ -76,6 +92,8 @@ def evaluate(findings: List[Finding], args: argparse.Namespace, hub: Optional[Hu
         except RepoNotFound as error:
             problems.append(Problem(f, "error", "not-found", f"{error} (typo, private repo, or a made-up name?)"))
             continue
+        if is_renamed(f, info):
+            problems.append(rename_problem(f, info))
         if info.gated:
             problems.append(Problem(f, "warning", "gated", f"'{info.repo_id}' is gated: users must accept its terms"))
         license_name = info.license or "none"
@@ -102,8 +120,9 @@ def _print_problems(problems: List[Problem], fmt: str, files: int) -> None:
     if fmt == "text":
         errors = sum(p.level == "error" for p in problems)
         if errors:
-            fixable = any(p.kind in ("unpinned", "mutable") for p in problems)
-            hint = " Run `hfpin pin` to fix." if fixable else ""
+            fixable = any(p.kind in ("unpinned", "mutable", "renamed") for p in problems)
+            rename = " --rename" if any(p.kind == "renamed" for p in problems) else ""
+            hint = f" Run `hfpin pin{rename}` to fix." if fixable else ""
             print(f"\n{errors} problem(s) found.{hint}")
         else:
             print(f"All Hugging Face downloads are pinned ({files} checked).")
@@ -122,9 +141,12 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_pin(args: argparse.Namespace) -> int:
-    findings = [f for f in collect(args.paths, args.exclude) if f.status != "pinned"]
+    findings = collect(args.paths, args.exclude)
+    if not args.rename:
+        findings = [f for f in findings if f.status != "pinned"]
     hub = Hub(token=args.token or default_token())
     by_file: Dict[str, list] = {}
+    renames_by_file: Dict[str, list] = {}
     failed = 0
     for f in findings:
         try:
@@ -136,16 +158,22 @@ def cmd_pin(args: argparse.Namespace) -> int:
         except HubError as error:
             print(f"hfpin: {error}", file=sys.stderr)
             return 2
-        by_file.setdefault(f.path, []).append((f, info.sha))
-        renamed = f" (now '{info.repo_id}')" if info.repo_id != f.repo_id else ""
-        print(
-            f"{f.path}:{f.line}:{f.col}: {f.repo_id}@{f.revision or 'main'} -> {info.sha[:12]}{renamed}",
-            file=sys.stderr,
-        )
+        renamed = is_renamed(f, info)
+        if f.status == "pinned" and not renamed:
+            continue
+        changes = []
+        if renamed and args.rename:
+            renames_by_file.setdefault(f.path, []).append((f, info.repo_id))
+            changes.append(f"{f.repo_id} -> {info.repo_id}")
+        if f.status != "pinned":
+            by_file.setdefault(f.path, []).append((f, info.sha))
+            note = f" (now '{info.repo_id}', use --rename)" if renamed and not args.rename else ""
+            changes.append(f"{f.repo_id}@{f.revision or 'main'} -> {info.sha[:12]}{note}")
+        print(f"{f.path}:{f.line}:{f.col}: " + ", ".join(changes), file=sys.stderr)
 
-    for path, pins in by_file.items():
+    for path in sorted(set(by_file) | set(renames_by_file)):
         source = Path(path).read_text(encoding="utf-8")
-        updated = pin_source(source, pins)
+        updated = pin_source(source, by_file.get(path, []), renames_by_file.get(path))
         if args.dry_run:
             sys.stdout.writelines(
                 difflib.unified_diff(
@@ -160,7 +188,11 @@ def cmd_pin(args: argparse.Namespace) -> int:
 
     pinned = sum(len(p) for p in by_file.values())
     verb = "Would pin" if args.dry_run else "Pinned"
-    print(f"{verb} {pinned} download(s) in {len(by_file)} file(s).", file=sys.stderr)
+    summary = f"{verb} {pinned} download(s)"
+    if args.rename:
+        summary += f", renamed {sum(len(r) for r in renames_by_file.values())} id(s)"
+    files = len(set(by_file) | set(renames_by_file))
+    print(f"{summary} in {files} file(s).", file=sys.stderr)
     return 1 if failed else 0
 
 
@@ -181,7 +213,7 @@ def build_parser() -> argparse.ArgumentParser:
     common(check)
     check.add_argument("--format", choices=("text", "json", "github"), default="text")
     check.add_argument("--allow-mutable", action="store_true", help="accept branch and tag revisions")
-    check.add_argument("--online", action="store_true", help="also verify repos exist on the Hub")
+    check.add_argument("--online", action="store_true", help="also verify repos exist on the Hub and flag renamed ids")
     check.add_argument(
         "--deny-license",
         action="append",
@@ -194,6 +226,11 @@ def build_parser() -> argparse.ArgumentParser:
     pin = sub.add_parser("pin", help="rewrite files to pin downloads to the current commit")
     common(pin)
     pin.add_argument("--dry-run", action="store_true", help="print a diff instead of writing files")
+    pin.add_argument(
+        "--rename",
+        action="store_true",
+        help="also replace legacy or renamed repo ids with their canonical name",
+    )
     pin.set_defaults(func=cmd_pin)
     return parser
 

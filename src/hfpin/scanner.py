@@ -62,6 +62,7 @@ class Finding:
     revision: Optional[str]
     trust_remote_code: bool
     insert_at: Position
+    repo_span: Optional[Tuple[Position, Position]] = None
     revision_span: Optional[Tuple[Position, Position]] = None
     # Indentation for a new argument line when arguments are one per line.
     arg_indent: Optional[str] = None
@@ -203,6 +204,7 @@ def scan_source(source: str, path: str = "<string>") -> Iterator[Finding]:
             revision=revision,
             trust_remote_code=trust_remote_code,
             insert_at=_end(last_arg),
+            repo_span=((repo_node.lineno, repo_node.col_offset), _end(repo_node)),
             revision_span=revision_span,
             arg_indent=arg_indent,
         )

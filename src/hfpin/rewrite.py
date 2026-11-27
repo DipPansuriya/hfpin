@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from .scanner import Finding, Position
 
@@ -12,18 +12,34 @@ def _offset(lines: List[bytes], position: Position) -> int:
     return sum(len(chunk) for chunk in lines[: line - 1]) + col
 
 
-def pin_source(source: str, pins: List[Tuple[Finding, str]]) -> str:
-    """Return ``source`` with each finding pinned to its commit sha."""
+def _quoted(data: bytes, begin: int, text: str) -> str:
+    quote = data[begin : begin + 1].decode()
+    quote = quote if quote in ("'", '"') else '"'
+    return f"{quote}{text}{quote}"
+
+
+def pin_source(
+    source: str,
+    pins: Sequence[Tuple[Finding, str]],
+    renames: Optional[Sequence[Tuple[Finding, str]]] = None,
+) -> str:
+    """Return ``source`` with each finding pinned to its commit sha.
+
+    ``renames`` replaces the repo id of a finding, e.g. with its canonical name.
+    """
     data = source.encode()
     lines = data.splitlines(keepends=True)
     edits = []
+    for finding, new_id in renames or ():
+        if finding.repo_span is not None:
+            start, end = finding.repo_span
+            begin = _offset(lines, start)
+            edits.append((begin, _offset(lines, end), _quoted(data, begin, new_id)))
     for finding, sha in pins:
         if finding.revision_span is not None:
             start, end = finding.revision_span
             begin = _offset(lines, start)
-            quote = data[begin : begin + 1].decode()
-            quote = quote if quote in ("'", '"') else '"'
-            edits.append((begin, _offset(lines, end), f"{quote}{sha}{quote}"))
+            edits.append((begin, _offset(lines, end), _quoted(data, begin, sha)))
         elif finding.arg_indent is not None:
             at = _offset(lines, finding.insert_at)
             rest = data[at:].lstrip(b" \t")

@@ -48,7 +48,7 @@ Options:
 
 | Option | What it does |
 | --- | --- |
-| `--online` | Also checks that every repo and revision exists on the Hub. Catches typos and model names made up by AI assistants. |
+| `--online` | Also checks that every repo and revision exists on the Hub. Catches typos, model names made up by AI assistants, and renamed repos (see below). |
 | `--deny-license PATTERN` | Fails on models or datasets whose license matches, for example `--deny-license "cc-by-nc*"`. Repeatable. Implies `--online`. |
 | `--allow-mutable` | Accepts branch and tag revisions such as `revision="v1.0"`. |
 | `--format text\|json\|github` | Output format. `github` prints workflow annotations. |
@@ -58,7 +58,7 @@ Options:
 
 ```console
 $ hfpin pin
-train.py:5:7: bert-base-uncased@main -> 86b5e0934494 (now 'google-bert/bert-base-uncased')
+train.py:5:7: bert-base-uncased@main -> 86b5e0934494 (now 'google-bert/bert-base-uncased', use --rename)
 train.py:10:7: distilbert/distilbert-base-uncased-finetuned-sst-2-english@main -> 714eb0fa89d2
 train.py:11:6: stanfordnlp/imdb@main -> e6281661ce1c
 Pinned 3 download(s) in 1 file(s).
@@ -68,11 +68,27 @@ Pinned 3 download(s) in 1 file(s).
 
 To update a model later, delete its `revision=` and run `hfpin pin` again.
 
+### Fix renamed and legacy ids
+
+Many popular repos moved under an organization, for example `gsm8k` is now `openai/gsm8k` and `bert-base-uncased` is now `google-bert/bert-base-uncased`. The Hub still redirects the old names, but `huggingface_hub` 2.x rejects ids without a namespace:
+
+```text
+HfUriError: Invalid HF URI 'hf://datasets/gsm8k@.../.huggingface.yaml'. Repository id must be 'namespace/name', got 'gsm8k'.
+```
+
+`hfpin check --online` reports these. Ids without a namespace are errors, and other renamed repos are warnings. `hfpin pin --rename` replaces them with the canonical id (and pins them too):
+
+```console
+$ hfpin pin --rename
+gsm8k.py:12:19: gsm8k -> openai/gsm8k, gsm8k@main -> 740312add88f
+Pinned 1 download(s), renamed 1 id(s) in 1 file(s).
+```
+
 ### GitHub Action
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: DipPansuriya/hfpin@v0.1.0
+- uses: DipPansuriya/hfpin@v0.2.0
   with:
     paths: src          # default: .
     args: --online --deny-license "cc-by-nc*"   # optional
