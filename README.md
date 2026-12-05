@@ -28,6 +28,17 @@ pip install hfpin
 
 Requires Python 3.10+. No dependencies.
 
+## Reproducible example
+
+[Keep a sentiment experiment's input revisions stable](examples/reproducible-pinning/)
+runs the real CLI against a local, synthetic Hub. It demonstrates a failing
+unpinned check, a read-only preview, successful pinning, and unchanged pins after
+simulated upstream drift. No model downloads or credentials are needed.
+
+```sh
+python examples/reproducible-pinning/run.py
+```
+
 ## Usage
 
 ### Find unpinned downloads
